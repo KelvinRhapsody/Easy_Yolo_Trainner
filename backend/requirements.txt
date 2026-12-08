@@ -1,0 +1,11 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+sqlalchemy>=2.0.36
+pydantic>=2.10
+python-multipart>=0.0.18
+opencv-python-headless>=4.10
+pillow>=10.4
+pyyaml>=6.0
+ultralytics>=8.3
+onnx>=1.17
+onnxslim>=0.1.47

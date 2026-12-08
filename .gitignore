@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Runtime data (uploads, weights, sqlite)
+backend/data/*
+!backend/data/.gitkeep
+
+# Node
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env.local
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Downloaded weights and TypeScript incremental cache
+*.pt
+frontend/tsconfig.tsbuildinfo
