@@ -112,7 +112,7 @@ def test_frame_extraction_fps_and_scene():
         writer.write(frame)
     writer.release()
 
-    fps_frames, decoder = extract_frames(fps_path, TMP / "fps-out", "fps", 5, 0.18, 20)
+    fps_frames, decoder, _warning = extract_frames(fps_path, TMP / "fps-out", "fps", 5, 0.18, 20)
     assert decoder in {"opencv", "ffmpeg"}
     assert len(fps_frames) >= 3
 
@@ -124,7 +124,7 @@ def test_frame_extraction_fps_and_scene():
     for _ in range(6):
         writer.write(np.full((48, 64, 3), 255, dtype=np.uint8))
     writer.release()
-    scene_frames, _decoder = extract_frames(scene_path, TMP / "scene-out", "scene", 1, 0.12, 20)
+    scene_frames, _decoder, _warning = extract_frames(scene_path, TMP / "scene-out", "scene", 1, 0.12, 20)
     assert 2 <= len(scene_frames) <= 4
 
 
@@ -146,11 +146,17 @@ def test_video_upload_job(client: TestClient):
     with path.open("rb") as handle:
         response = client.post(
             f"/api/datasets/{dataset_id}/videos",
-            data={"mode": "fps", "fps": "5", "scene_threshold": "0.18", "max_frames": "20"},
-            files={"file": ("upload.avi", handle, "video/x-msvideo")},
+            files=[("files", ("upload.avi", handle, "video/x-msvideo"))],
         )
     assert response.status_code == 200, response.text
-    job_id = response.json()["id"]
+    uploaded = response.json()["items"][0]
+    assert uploaded["status"] == "uploaded"
+    started = client.post(
+        f"/api/datasets/{dataset_id}/videos/start",
+        json={"video_ids": [uploaded["id"]], "mode": "fps", "fps": 5, "scene_threshold": 0.18, "max_frames": 20},
+    )
+    assert started.status_code == 200, started.text
+    job_id = uploaded["id"]
     status = "queued"
     body: dict = {}
     for _ in range(80):

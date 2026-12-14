@@ -110,6 +110,19 @@ class VideoCreateQuery(BaseModel):
     max_frames: int = Field(default=300, ge=1, le=5000)
 
 
+class VideoUploadOut(BaseModel):
+    items: list[VideoOut]
+    errors: list[str]
+
+
+class VideoStartIn(BaseModel):
+    video_ids: list[str] = Field(min_length=1)
+    mode: Literal["fps", "scene"] = "fps"
+    fps: float = Field(default=1.0, gt=0, le=30)
+    scene_threshold: float = Field(default=0.18, ge=0.01, le=0.95)
+    max_frames: int = Field(default=300, ge=1, le=5000)
+
+
 class VideoOut(BaseModel):
     id: str
     dataset_id: str
@@ -142,6 +155,7 @@ class TrainCreate(BaseModel):
     device: str = "auto"
     patience: int = Field(default=20, ge=0, le=200)
     folder_id: str = ""
+    folder_ids: list[str] = Field(default_factory=list)
 
 
 class TrainRunOut(BaseModel):
@@ -163,6 +177,7 @@ class TrainRunOut(BaseModel):
     weights_ready: bool
     onnx_ready: bool
     folder_id: str = ""
+    folder_ids: list[str] = Field(default_factory=list)
     error: str
     created_at: str
     started_at: str | None
@@ -174,6 +189,7 @@ class PrelabelCreate(BaseModel):
     confidence: float = Field(default=0.25, ge=0.01, le=0.99)
     image_ids: list[str] | None = None
     folder_id: str = ""
+    folder_ids: list[str] = Field(default_factory=list)
     overwrite_manual: bool = False
 
 
@@ -196,6 +212,8 @@ class FolderOut(BaseModel):
     dataset_id: str
     name: str
     video_id: str | None
+    archived: bool
+    archived_at: str | None
     image_count: int
     confirmed_count: int
     created_at: str
@@ -206,10 +224,23 @@ class FolderCreate(BaseModel):
 
 
 class ArchiveOut(BaseModel):
-    zip_path: str
+    archive_folder_id: str
     image_count: int
     bytes_freed: int
     folder_name: str
+    detail: str
+
+
+class ArchiveLogOut(BaseModel):
+    id: str
+    dataset_id: str
+    action: str
+    folder_name: str
+    archive_folder_id: str
+    image_count: int
+    bytes_freed: int
+    detail: str
+    created_at: str
 
 
 class CleanupOut(BaseModel):

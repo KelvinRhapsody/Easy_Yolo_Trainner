@@ -13,6 +13,7 @@ from app.config import ALLOWED_DEVICES, ALLOWED_IMGSZ, ALLOWED_MODELS, PALETTE
 from app.database import get_db
 from app.models import (
     Annotation,
+    ArchiveLog,
     AppSetting,
     Dataset,
     ImageFolder,
@@ -74,6 +75,16 @@ def _counts(db: Session, dataset_id: str) -> dict[str, int]:
     }
 
 
+def _load_ids(payload: str, single: str) -> list[str]:
+    try:
+        chosen = json.loads(payload or "[]")
+    except json.JSONDecodeError:
+        chosen = []
+    if not chosen and single:
+        return [single]
+    return [item for item in chosen if item]
+
+
 def dataset_out(db: Session, dataset: Dataset) -> DatasetOut:
     return DatasetOut(
         id=dataset.id,
@@ -133,6 +144,7 @@ def run_out(db: Session, run: TrainRun) -> TrainRunOut:
         weights_ready=bool(weights and weights.exists()),
         onnx_ready=bool(onnx and onnx.exists()),
         folder_id=run.folder_id or "",
+        folder_ids=_load_ids(run.folder_ids_json, run.folder_id),
         error=run.error or "",
         created_at=iso(run.created_at) or "",
         started_at=iso(run.started_at),
@@ -186,6 +198,7 @@ def remove_dataset(dataset_id: str, db: Session = Depends(get_db)) -> dict:
     db.execute(delete(Annotation).where(Annotation.image_id.in_(image_ids)))
     db.execute(delete(ImageItem).where(ImageItem.dataset_id == dataset.id))
     db.execute(delete(ImageFolder).where(ImageFolder.dataset_id == dataset.id))
+    db.execute(delete(ArchiveLog).where(ArchiveLog.dataset_id == dataset.id))
     db.execute(delete(LabelClass).where(LabelClass.dataset_id == dataset.id))
     db.execute(delete(VideoJob).where(VideoJob.dataset_id == dataset.id))
     db.execute(delete(PrelabelJob).where(PrelabelJob.dataset_id == dataset.id))
@@ -256,7 +269,7 @@ def remove_class(class_id: int, db: Session = Depends(get_db)) -> dict:
 def materialize(dataset_id: str, folder_id: str = "", db: Session = Depends(get_db)) -> MaterializeOut:
     dataset = _dataset_or_404(db, dataset_id)
     try:
-        result = materialize_dataset(db, dataset.id, dataset.val_ratio, folder_id or None)
+        result = materialize_dataset(db, dataset.id, dataset.val_ratio, [folder_id] if folder_id else None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return MaterializeOut(
@@ -283,17 +296,20 @@ def start_train(dataset_id: str, body: TrainCreate, db: Session = Depends(get_db
     counts = _counts(db, dataset.id)
     if counts["class_count"] < 1:
         raise HTTPException(status_code=400, detail="请先建立至少一个类别")
-    if body.folder_id:
-        folder = db.get(ImageFolder, body.folder_id)
-        if folder is None or folder.dataset_id != dataset.id:
-            raise HTTPException(status_code=404, detail="文件夹不存在")
+    chosen = [item for item in body.folder_ids if item] or ([body.folder_id] if body.folder_id else [])
+    chosen = list(dict.fromkeys(chosen))
+    if chosen:
+        for folder_id in chosen:
+            folder = db.get(ImageFolder, folder_id)
+            if folder is None or folder.dataset_id != dataset.id:
+                raise HTTPException(status_code=404, detail="文件夹不存在")
         confirmed = db.scalar(
             select(func.count()).select_from(ImageItem).where(
-                ImageItem.folder_id == folder.id, ImageItem.status == "confirmed"
+                ImageItem.folder_id.in_(chosen), ImageItem.status == "confirmed"
             )
         ) or 0
         if int(confirmed) < 1:
-            raise HTTPException(status_code=400, detail="这个文件夹里没有已确认的图片")
+            raise HTTPException(status_code=400, detail="选中的文件夹里没有已确认的图片")
     elif counts["confirmed_count"] < 1:
         raise HTTPException(status_code=400, detail="请至少确认一张图片后再训练")
     version = (db.scalar(select(func.max(TrainRun.version)).where(TrainRun.dataset_id == dataset.id)) or 0) + 1
@@ -308,7 +324,8 @@ def start_train(dataset_id: str, body: TrainCreate, db: Session = Depends(get_db
         batch=body.batch,
         device=body.device,
         patience=body.patience,
-        folder_id=body.folder_id or "",
+        folder_id=chosen[0] if len(chosen) == 1 else "",
+        folder_ids_json=json.dumps(chosen),
     )
     db.add(run)
     db.commit()
@@ -410,7 +427,8 @@ def start_prelabel(dataset_id: str, body: PrelabelCreate, db: Session = Depends(
         run_id=run.id,
         status="queued",
         confidence=body.confidence,
-        folder_id=body.folder_id or "",
+        folder_id=body.folder_ids[0] if len(body.folder_ids) == 1 else (body.folder_id or ""),
+        folder_ids_json=json.dumps(body.folder_ids or ([body.folder_id] if body.folder_id else [])),
     )
     db.add(job)
     db.commit()

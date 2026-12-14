@@ -39,6 +39,8 @@ class ImageFolder(Base):
     dataset_id: Mapped[str] = mapped_column(String(16), ForeignKey("datasets.id"), index=True)
     name: Mapped[str] = mapped_column(String(255))
     video_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    archived: Mapped[bool] = mapped_column(default=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -48,6 +50,7 @@ class ImageItem(Base):
     id: Mapped[str] = mapped_column(String(16), primary_key=True)
     dataset_id: Mapped[str] = mapped_column(String(16), ForeignKey("datasets.id"), index=True)
     folder_id: Mapped[str | None] = mapped_column(String(16), ForeignKey("folders.id"), nullable=True, index=True)
+    location: Mapped[str] = mapped_column(String(16), default="raw")
     file_ext: Mapped[str] = mapped_column(String(8))
     original_name: Mapped[str] = mapped_column(String(255), default="")
     width: Mapped[int] = mapped_column(Integer)
@@ -82,7 +85,8 @@ class VideoJob(Base):
     id: Mapped[str] = mapped_column(String(16), primary_key=True)
     dataset_id: Mapped[str] = mapped_column(String(16), ForeignKey("datasets.id"), index=True)
     filename: Mapped[str] = mapped_column(String(255))
-    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    file_ext: Mapped[str] = mapped_column(String(8), default="")
+    status: Mapped[str] = mapped_column(String(16), default="uploaded", index=True)
     mode: Mapped[str] = mapped_column(String(16))
     fps: Mapped[float] = mapped_column(Float, default=1.0)
     scene_threshold: Mapped[float] = mapped_column(Float, default=0.18)
@@ -115,10 +119,25 @@ class TrainRun(Base):
     weights_path: Mapped[str] = mapped_column(Text, default="")
     onnx_path: Mapped[str] = mapped_column(Text, default="")
     folder_id: Mapped[str] = mapped_column(String(16), default="")
+    folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ArchiveLog(Base):
+    __tablename__ = "archive_logs"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(String(16), ForeignKey("datasets.id"), index=True)
+    action: Mapped[str] = mapped_column(String(16))
+    folder_name: Mapped[str] = mapped_column(String(255))
+    archive_folder_id: Mapped[str] = mapped_column(String(16), default="")
+    image_count: Mapped[int] = mapped_column(Integer, default=0)
+    bytes_freed: Mapped[int] = mapped_column(Integer, default=0)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AppSetting(Base):
@@ -137,6 +156,7 @@ class PrelabelJob(Base):
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     confidence: Mapped[float] = mapped_column(Float, default=0.25)
     folder_id: Mapped[str] = mapped_column(String(16), default="")
+    folder_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     total: Mapped[int] = mapped_column(Integer, default=0)
     done: Mapped[int] = mapped_column(Integer, default=0)
     labeled: Mapped[int] = mapped_column(Integer, default=0)

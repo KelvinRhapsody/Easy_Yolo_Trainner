@@ -80,6 +80,7 @@ const LABELS: Record<string, string> = {
   unlabeled: "未标注",
   prelabeled: "待修正",
   confirmed: "已确认",
+  uploaded: "待切片",
   queued: "排队中",
   running: "进行中",
   succeeded: "完成",

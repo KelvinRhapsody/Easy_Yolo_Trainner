@@ -36,7 +36,13 @@ def execute_train(run_id: str) -> None:
             _finish_cancel(db, run)
             return
         try:
-            prepared = materialize_dataset(db, run.dataset_id, _val_ratio(db, run.dataset_id), run.folder_id or None)
+            try:
+                chosen = json.loads(run.folder_ids_json or "[]")
+            except json.JSONDecodeError:
+                chosen = []
+            if not chosen and run.folder_id:
+                chosen = [run.folder_id]
+            prepared = materialize_dataset(db, run.dataset_id, _val_ratio(db, run.dataset_id), chosen or None)
         except Exception as exc:
             _fail(db, run, str(exc))
             return

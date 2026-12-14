@@ -24,6 +24,11 @@ def spawn(key: str, target, args: tuple = ()) -> None:
     threading.Thread(target=_run, daemon=True).start()
 
 
+def is_running(key: str) -> bool:
+    with _lock:
+        return key in _keys
+
+
 def request_cancel(key: str) -> None:
     with _lock:
         _cancel.add(key)

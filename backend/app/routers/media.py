@@ -5,16 +5,16 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
-from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import ALLOWED_IMAGE_EXT, ALLOWED_VIDEO_EXT
 from app.database import get_db
-from app.models import Annotation, Dataset, ImageFolder, ImageItem, LabelClass, VideoJob
+from app.models import Annotation, ArchiveLog, Dataset, ImageFolder, ImageItem, LabelClass, VideoJob
 from app.schemas import (
     AnnotationOut,
     AnnotationPut,
+    ArchiveLogOut,
     ArchiveOut,
     FolderCreate,
     FolderOut,
@@ -22,16 +22,18 @@ from app.schemas import (
     ImageOut,
     ImageStatusIn,
     UploadImagesOut,
-    VideoCreateQuery,
     VideoOut,
+    VideoStartIn,
+    VideoUploadOut,
 )
-from app.services.archive import archive_folder
+from app.services.archive import archive_folder, delete_folder
 from app.services.folders import ensure_named_folder
-from app.services.paths import image_file, raw_dir, video_file
+from app.services.paths import image_file, raw_dir, stored_image_path, video_file
 from app.services.shapes import dump_points, load_points, normalize_shape, parse_points
-from app.services.video_jobs import execute_video_job
+from app.services.video import request_video_stop
+from app.services.video_jobs import execute_video_queue, reap_orphan_video_jobs
 from app.services.workers import spawn
-from app.utils import iso, new_id
+from app.utils import iso, new_id, utcnow
 
 router = APIRouter(prefix="/api")
 
@@ -240,7 +242,7 @@ def get_image(image_id: str, db: Session = Depends(get_db)) -> ImageOut:
 @router.get("/images/{image_id}/file")
 def get_image_file(image_id: str, db: Session = Depends(get_db)):
     image = _image_or_404(db, image_id)
-    path = image_file(image.dataset_id, image.id, image.file_ext)
+    path = stored_image_path(image)
     if not path.exists():
         raise HTTPException(status_code=404, detail="图片档案不存在")
     return FileResponse(path, media_type=MEDIA_TYPES.get(image.file_ext, "application/octet-stream"))
@@ -250,7 +252,7 @@ def get_image_file(image_id: str, db: Session = Depends(get_db)):
 def remove_image(image_id: str, db: Session = Depends(get_db)) -> dict:
     image = _image_or_404(db, image_id)
     db.execute(delete(Annotation).where(Annotation.image_id == image.id))
-    path = image_file(image.dataset_id, image.id, image.file_ext)
+    path = stored_image_path(image)
     db.delete(image)
     path.unlink(missing_ok=True)
     return {"ok": True}
@@ -330,78 +332,144 @@ def clear_ai_boxes(image_id: str, db: Session = Depends(get_db)) -> dict:
 @router.get("/datasets/{dataset_id}/videos", response_model=list[VideoOut])
 def list_videos(dataset_id: str, db: Session = Depends(get_db)) -> list[VideoOut]:
     _dataset_or_404(db, dataset_id)
+    reap_orphan_video_jobs(db)
     rows = db.scalars(select(VideoJob).where(VideoJob.dataset_id == dataset_id).order_by(VideoJob.created_at.desc())).all()
     return [video_out(row) for row in rows]
 
 
 @router.get("/videos/{video_id}", response_model=VideoOut)
 def get_video(video_id: str, db: Session = Depends(get_db)) -> VideoOut:
+    reap_orphan_video_jobs(db)
     job = db.get(VideoJob, video_id)
     if job is None:
         raise HTTPException(status_code=404, detail="影片任务不存在")
     return video_out(job)
 
 
-@router.post("/datasets/{dataset_id}/videos", response_model=VideoOut)
-async def upload_video(
+@router.post("/datasets/{dataset_id}/videos", response_model=VideoUploadOut)
+async def upload_videos(
     dataset_id: str,
-    file: UploadFile = File(...),
-    mode: str = Form("fps"),
-    fps: float = Form(1.0),
-    scene_threshold: float = Form(0.18),
-    max_frames: int = Form(300),
+    files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
-) -> VideoOut:
+) -> VideoUploadOut:
     _dataset_or_404(db, dataset_id)
-    try:
-        params = VideoCreateQuery(mode=mode, fps=fps, scene_threshold=scene_threshold, max_frames=max_frames)
-    except ValidationError as exc:
-        raise HTTPException(status_code=400, detail="抽帧参数不正确") from exc
+    if len(files) > 20:
+        raise HTTPException(status_code=400, detail="一次最多上传 20 个影片")
+    saved: list[VideoJob] = []
+    errors: list[str] = []
+    for upload in files:
+        filename = Path(upload.filename or "video").name
+        ext = Path(filename).suffix.lower()
+        if ext not in ALLOWED_VIDEO_EXT:
+            errors.append(f"{filename}：不支援的影片格式")
+            continue
+        job_id = new_id()
+        path = video_file(job_id, ext)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        size = 0
+        try:
+            with path.open("wb") as handle:
+                while True:
+                    chunk = await upload.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    handle.write(chunk)
+        except Exception:
+            path.unlink(missing_ok=True)
+            errors.append(f"{filename}：写入失败")
+            continue
+        if size == 0:
+            path.unlink(missing_ok=True)
+            errors.append(f"{filename}：档案是空的")
+            continue
+        job = VideoJob(
+            id=job_id,
+            dataset_id=dataset_id,
+            filename=filename,
+            file_ext=ext,
+            status="uploaded",
+            mode="fps",
+            fps=1,
+            scene_threshold=0.18,
+            max_frames=300,
+        )
+        db.add(job)
+        saved.append(job)
+    if not saved and errors:
+        raise HTTPException(status_code=400, detail="；".join(errors))
+    db.commit()
+    for job in saved:
+        db.refresh(job)
+    return VideoUploadOut(items=[video_out(job) for job in saved], errors=errors)
+
+
+@router.post("/datasets/{dataset_id}/videos/start", response_model=list[VideoOut])
+def start_videos(dataset_id: str, body: VideoStartIn, db: Session = Depends(get_db)) -> list[VideoOut]:
+    _dataset_or_404(db, dataset_id)
+    reap_orphan_video_jobs(db)
     active = db.scalar(select(func.count()).select_from(VideoJob).where(VideoJob.status.in_(("queued", "running")))) or 0
     if active:
-        raise HTTPException(status_code=409, detail="已有影片正在抽帧")
-    filename = Path(file.filename or "video").name
-    ext = Path(filename).suffix.lower()
-    if ext not in ALLOWED_VIDEO_EXT:
-        raise HTTPException(status_code=400, detail="不支援的影片格式，请用 mp4、avi、mov、mkv 或 webm")
-    job_id = new_id()
-    path = video_file(job_id, ext)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    size = 0
-    try:
-        with path.open("wb") as handle:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                handle.write(chunk)
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
-    if size == 0:
-        path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail="影片是空的")
-    job = VideoJob(
-        id=job_id,
-        dataset_id=dataset_id,
-        filename=filename,
-        status="queued",
-        mode=params.mode,
-        fps=params.fps,
-        scene_threshold=params.scene_threshold,
-        max_frames=params.max_frames,
-    )
-    db.add(job)
+        raise HTTPException(status_code=409, detail="已有影片正在切帧，请等它完成后再开始")
+    jobs: list[VideoJob] = []
+    for video_id in body.video_ids:
+        job = db.get(VideoJob, video_id)
+        if job is None or job.dataset_id != dataset_id:
+            raise HTTPException(status_code=404, detail="有影片不在这个资料集里")
+        if job.status not in ("uploaded", "failed"):
+            raise HTTPException(status_code=400, detail=f"「{job.filename}」当前不能开始切帧")
+        if not video_file(job.id, job.file_ext or Path(job.filename).suffix.lower()).exists():
+            raise HTTPException(status_code=400, detail=f"找不到「{job.filename}」的原始档案")
+        job.status = "queued"
+        job.mode = body.mode
+        job.fps = body.fps
+        job.scene_threshold = body.scene_threshold
+        job.max_frames = body.max_frames
+        job.extracted = 0
+        job.error = ""
+        job.finished_at = None
+        jobs.append(job)
     db.commit()
-    db.refresh(job)
+    for job in jobs:
+        db.refresh(job)
     try:
-        spawn(f"video:{job.id}", execute_video_job, (job.id, ext))
+        spawn("video-batch", execute_video_queue, ([job.id for job in jobs],))
     except RuntimeError as exc:
-        job.status = "failed"
-        job.error = str(exc)
+        for job in jobs:
+            job.status = "uploaded"
+            job.error = str(exc)
         db.commit()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return [video_out(job) for job in jobs]
+
+
+@router.delete("/videos/{video_id}")
+def remove_video(video_id: str, db: Session = Depends(get_db)) -> dict:
+    job = db.get(VideoJob, video_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="影片任务不存在")
+    if job.status in ("queued", "running"):
+        raise HTTPException(status_code=409, detail="切帧进行中，不能删除")
+    path = video_file(job.id, job.file_ext or Path(job.filename).suffix.lower())
+    path.unlink(missing_ok=True)
+    db.delete(job)
+    return {"ok": True}
+
+
+@router.post("/videos/{video_id}/cancel", response_model=VideoOut)
+def cancel_video(video_id: str, db: Session = Depends(get_db)) -> VideoOut:
+    job = db.get(VideoJob, video_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="影片任务不存在")
+    if job.status not in ("queued", "running"):
+        raise HTTPException(status_code=400, detail="这个影片不在切帧")
+    request_video_stop(job.id)
+    from app.services.workers import is_running
+
+    if not is_running("video-batch"):
+        job.status = "failed"
+        job.error = "已停止切帧，锁定已解除。"
+        job.finished_at = utcnow()
     return video_out(job)
 
 
@@ -417,6 +485,8 @@ def _folder_out(db: Session, folder: ImageFolder) -> FolderOut:
         dataset_id=folder.dataset_id,
         name=folder.name,
         video_id=folder.video_id,
+        archived=bool(folder.archived),
+        archived_at=iso(folder.archived_at),
         image_count=int(image_count),
         confirmed_count=int(confirmed),
         created_at=iso(folder.created_at) or "",
@@ -449,3 +519,37 @@ def archive_and_clean(folder_id: str, db: Session = Depends(get_db)) -> ArchiveO
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ArchiveOut(**result)
+
+
+@router.delete("/folders/{folder_id}")
+def remove_archived_folder(folder_id: str, db: Session = Depends(get_db)) -> dict:
+    reap_orphan_video_jobs(db)
+    folder = db.get(ImageFolder, folder_id)
+    if folder is None:
+        raise HTTPException(status_code=404, detail="文件夹不存在")
+    try:
+        return delete_folder(db, folder)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/datasets/{dataset_id}/archive-logs", response_model=list[ArchiveLogOut])
+def list_archive_logs(dataset_id: str, db: Session = Depends(get_db)) -> list[ArchiveLogOut]:
+    _dataset_or_404(db, dataset_id)
+    rows = db.scalars(
+        select(ArchiveLog).where(ArchiveLog.dataset_id == dataset_id).order_by(ArchiveLog.created_at.desc())
+    ).all()
+    return [
+        ArchiveLogOut(
+            id=row.id,
+            dataset_id=row.dataset_id,
+            action=row.action,
+            folder_name=row.folder_name,
+            archive_folder_id=row.archive_folder_id or "",
+            image_count=row.image_count,
+            bytes_freed=row.bytes_freed,
+            detail=row.detail or "",
+            created_at=iso(row.created_at) or "",
+        )
+        for row in rows[:50]
+    ]

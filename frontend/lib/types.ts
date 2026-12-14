@@ -118,8 +118,22 @@ export type FolderItem = {
   dataset_id: string;
   name: string;
   video_id: string | null;
+  archived: boolean;
+  archived_at: string | null;
   image_count: number;
   confirmed_count: number;
+  created_at: string;
+};
+
+export type ArchiveLogItem = {
+  id: string;
+  dataset_id: string;
+  action: string;
+  folder_name: string;
+  archive_folder_id: string;
+  image_count: number;
+  bytes_freed: number;
+  detail: string;
   created_at: string;
 };
 

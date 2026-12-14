@@ -31,15 +31,23 @@ def _add_column(conn, table: str, column: str, ddl: str) -> None:
 
 def _migrate(conn) -> None:
     tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
+    if "folders" in tables:
+        _add_column(conn, "folders", "archived", "INTEGER DEFAULT 0")
+        _add_column(conn, "folders", "archived_at", "DATETIME")
     if "images" in tables:
         _add_column(conn, "images", "folder_id", "VARCHAR(16)")
+        _add_column(conn, "images", "location", "VARCHAR(16) DEFAULT 'raw'")
     if "annotations" in tables:
         _add_column(conn, "annotations", "shape", "VARCHAR(16) DEFAULT 'rect'")
         _add_column(conn, "annotations", "points_json", "TEXT DEFAULT '[]'")
     if "train_runs" in tables:
         _add_column(conn, "train_runs", "folder_id", "VARCHAR(16) DEFAULT ''")
+        _add_column(conn, "train_runs", "folder_ids_json", "TEXT DEFAULT '[]'")
+    if "video_jobs" in tables:
+        _add_column(conn, "video_jobs", "file_ext", "VARCHAR(8) DEFAULT ''")
     if "prelabel_jobs" in tables:
         _add_column(conn, "prelabel_jobs", "folder_id", "VARCHAR(16) DEFAULT ''")
+        _add_column(conn, "prelabel_jobs", "folder_ids_json", "TEXT DEFAULT '[]'")
 
 
 def _backfill_folders() -> None:

@@ -13,9 +13,14 @@ def raw_dir(dataset_id: str) -> Path:
     return dataset_root(dataset_id) / "raw"
 
 
-def image_file(dataset_id: str, image_id: str, ext: str) -> Path:
+def image_file(dataset_id: str, image_id: str, ext: str, location: str = "raw") -> Path:
     suffix = ext if ext.startswith(".") else f".{ext}"
-    return raw_dir(dataset_id) / f"{image_id}{suffix}"
+    base = dataset_root(dataset_id) / ("archive" if location == "archive" else "raw")
+    return base / f"{image_id}{suffix}"
+
+
+def stored_image_path(image) -> Path:
+    return image_file(image.dataset_id, image.id, image.file_ext, getattr(image, "location", None) or "raw")
 
 
 def video_file(video_id: str, ext: str) -> Path:

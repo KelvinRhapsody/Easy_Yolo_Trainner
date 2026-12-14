@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Annotation, ImageItem, LabelClass
-from app.services.paths import image_file, yolo_root
+from app.services.paths import stored_image_path, yolo_root
 
 
 @dataclass
@@ -24,7 +24,7 @@ class MaterializeResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def materialize_dataset(db: Session, dataset_id: str, val_ratio: float, folder_id: str | None = None) -> MaterializeResult:
+def materialize_dataset(db: Session, dataset_id: str, val_ratio: float, folder_ids: list[str] | None = None) -> MaterializeResult:
     classes = db.scalars(
         select(LabelClass).where(LabelClass.dataset_id == dataset_id).order_by(LabelClass.yolo_index.asc())
     ).all()
@@ -32,18 +32,18 @@ def materialize_dataset(db: Session, dataset_id: str, val_ratio: float, folder_i
         raise ValueError("请先建立至少一个标注类别")
 
     query = select(ImageItem).where(ImageItem.dataset_id == dataset_id, ImageItem.status == "confirmed")
-    if folder_id:
-        query = query.where(ImageItem.folder_id == folder_id)
+    if folder_ids:
+        query = query.where(ImageItem.folder_id.in_(folder_ids))
     images = db.scalars(query).all()
     if not images:
-        if folder_id:
-            raise ValueError("这个文件夹里没有已确认的图片")
+        if folder_ids:
+            raise ValueError("选中的文件夹里没有已确认的图片")
         raise ValueError("没有已确认的图片。请先标注并保存，或在图片列表把预标注结果纳入训练集。")
 
     usable: list[ImageItem] = []
     warnings: list[str] = []
     for image in images:
-        path = image_file(image.dataset_id, image.id, image.file_ext)
+        path = stored_image_path(image)
         if not path.exists():
             warnings.append(f"缺少档案，已跳过 {image.id}")
             continue
@@ -69,7 +69,7 @@ def materialize_dataset(db: Session, dataset_id: str, val_ratio: float, folder_i
 
     def write_split(split: str, rows: list[ImageItem]) -> None:
         for image in rows:
-            src = image_file(image.dataset_id, image.id, image.file_ext)
+            src = stored_image_path(image)
             dst = root / "images" / split / f"{image.id}{image.file_ext}"
             shutil.copy2(src, dst)
             lines: list[str] = []

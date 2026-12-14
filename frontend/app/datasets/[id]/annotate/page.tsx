@@ -6,6 +6,7 @@ import { Annotator, type AnnotatorHandle } from "@/components/Annotator";
 import { HotkeyDialog } from "@/components/HotkeyDialog";
 import { DatasetTabs } from "@/components/Nav";
 import { Pill } from "@/components/Pill";
+import { Toast } from "@/components/Toast";
 import { api, apiUrl, messageOf } from "@/lib/api";
 import { shapeFromAnnotation, shapeToPayload } from "@/lib/format";
 import { DEFAULT_HOTKEYS, actionForCombo, eventToCombo, formatCombo } from "@/lib/hotkeys";
@@ -291,8 +292,7 @@ export default function AnnotatePage() {
   return (
     <main className="page wide studio stack">
       <DatasetTabs id={id} name={dataset.name} />
-      {error && <div className="banner error">{error}</div>}
-      {notice && <div className="banner ok">{notice}</div>}
+      <Toast error={error} notice={notice} />
       <div className="anno-shell">
         <aside className="filmstrip">
           <div className="row" style={{ marginBottom: 8 }}>
@@ -327,11 +327,16 @@ export default function AnnotatePage() {
             <div className="row">
               <select value={folderId} onChange={(event) => chooseFolder(event.target.value)}>
                 <option value="">全部文件夹</option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>
-                    {folder.name} ({folder.image_count})
-                  </option>
-                ))}
+                <optgroup label="工作文件夹">
+                  {folders.filter((folder) => !folder.archived).map((folder) => (
+                    <option key={folder.id} value={folder.id}>{folder.name} ({folder.image_count})</option>
+                  ))}
+                </optgroup>
+                <optgroup label="归档">
+                  {folders.filter((folder) => folder.archived).map((folder) => (
+                    <option key={folder.id} value={folder.id}>{folder.name} ({folder.image_count})</option>
+                  ))}
+                </optgroup>
               </select>
               {(
                 [

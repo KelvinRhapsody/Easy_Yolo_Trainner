@@ -2,8 +2,11 @@
 
 import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { BrowserPanel } from "@/components/BrowserPanel";
+import { DatasetPicker } from "@/components/DatasetPicker";
 import { DatasetTabs } from "@/components/Nav";
 import { Pill } from "@/components/Pill";
+import { Toast } from "@/components/Toast";
 import { api, apiUrl, messageOf } from "@/lib/api";
 import { formatMap, formatTime } from "@/lib/format";
 import type { Dataset, FolderItem, Health, PrelabelJob, TrainRun } from "@/lib/types";
@@ -27,7 +30,7 @@ export default function TrainPage() {
   const [runId, setRunId] = useState("");
   const [confidence, setConfidence] = useState(0.25);
   const [folders, setFolders] = useState<FolderItem[]>([]);
-  const [folderId, setFolderId] = useState("");
+  const [folderIds, setFolderIds] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,8 +49,15 @@ export default function TrainPage() {
     setJobs(nextJobs);
     setHealth(status);
     setFolders(nextFolders);
-    const stored = window.localStorage.getItem(`yolo-folder-${id}`) || "";
-    setFolderId((current) => current || (nextFolders.some((folder) => folder.id === stored) ? stored : ""));
+    const stored = window.localStorage.getItem(`yolo-train-folders-${id}`);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored) as string[];
+        if (Array.isArray(parsed)) setFolderIds(parsed.filter((item) => nextFolders.some((folder) => folder.id === item)));
+      } catch {
+        setFolderIds([]);
+      }
+    }
     setSelected((current) => current || nextRuns[0]?.id || "");
     setRunId((current) => current || nextRuns.find((run) => run.status === "succeeded")?.id || "");
   }
@@ -86,7 +96,7 @@ export default function TrainPage() {
           batch,
           device,
           patience,
-          folder_id: folderId,
+          folder_ids: folderIds,
         }),
       });
       setSelected(run.id);
@@ -128,7 +138,7 @@ export default function TrainPage() {
     try {
       await api(`/api/datasets/${id}/prelabel`, {
         method: "POST",
-        body: JSON.stringify({ run_id: runId, confidence, folder_id: folderId }),
+        body: JSON.stringify({ run_id: runId, confidence, folder_ids: folderIds }),
       });
       await reload();
     } catch (err) {
@@ -147,8 +157,7 @@ export default function TrainPage() {
   return (
     <main className="page stack">
       <DatasetTabs id={id} name={dataset.name} />
-      {error && <div className="banner error">{error}</div>}
-      {notice && <div className="banner ok">{notice}</div>}
+      <Toast error={error} notice={notice} />
       {health && !health.modules.ultralytics && (
         <div className="banner">后端还没装好 Ultralytics。标注可以先做，训练前请在 backend 执行 pip install -r requirements.txt。</div>
       )}
@@ -159,27 +168,22 @@ export default function TrainPage() {
         <div className="stat"><span>权重版本</span><b>{runs.filter((run) => run.status === "succeeded").length}</b></div>
       </section>
 
+      <section className="card stack">
+        <h2>选择训练集</h2>
+        <DatasetPicker
+          folders={folders}
+          selected={folderIds}
+          onChange={(ids) => {
+            setFolderIds(ids);
+            window.localStorage.setItem(`yolo-train-folders-${id}`, JSON.stringify(ids));
+          }}
+        />
+      </section>
+
       <section className="split">
         <form className="card" onSubmit={onTrain}>
           <h2>开始训练</h2>
-          <p className="muted">只会使用状态为「已确认」的图片。选了文件夹就只训练那一个文件夹。</p>
-          <label className="field">
-            <span>训练文件夹</span>
-            <select
-              value={folderId}
-              onChange={(event) => {
-                setFolderId(event.target.value);
-                window.localStorage.setItem(`yolo-folder-${id}`, event.target.value);
-              }}
-            >
-              <option value="">全部已确认图片</option>
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.name}（{folder.confirmed_count} 张已确认）
-                </option>
-              ))}
-            </select>
-          </label>
+          <p className="muted">上方勾选的文件夹会一起训练。一张都不勾时，使用全部已确认图片。</p>
           <label className="field">
             <span>预训练模型</span>
             <select value={baseModel} onChange={(event) => setBaseModel(event.target.value)}>
@@ -215,7 +219,7 @@ export default function TrainPage() {
 
         <form className="card" onSubmit={prelabel}>
           <h2>AI 预标注</h2>
-          <p className="muted">用某个已完成版本，给当前文件夹里未确认的图片写上虚线框。已确认的图不会被覆盖。</p>
+          <p className="muted">用某个已完成版本，给上方勾选的文件夹里未确认的图片写上虚线框。一张都不勾时，处理全部未确认图片。已确认的图不会被覆盖。</p>
           <label className="field">
             <span>权重版本</span>
             <select value={runId} onChange={(event) => setRunId(event.target.value)} required>
@@ -239,9 +243,13 @@ export default function TrainPage() {
         </form>
       </section>
 
-      <section className="card stack">
-        <div className="row">
-          <h2>权重版本</h2>
+      <BrowserPanel
+        title="权重版本"
+        items={runs}
+        empty="还没有训练版本。"
+        searchText={(run) => `v${run.version} ${run.base_model} ${run.class_names.join(" ")}`}
+        pageSize={6}
+        extra={
           <button
             className="small"
             onClick={() => {
@@ -253,55 +261,59 @@ export default function TrainPage() {
           >
             清理训练缓存
           </button>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>版本</th>
-              <th>状态</th>
-              <th>模型</th>
-              <th>进度</th>
-              <th>mAP50</th>
-              <th>类别</th>
-              <th>时间</th>
-              <th>下载</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.map((run) => (
-              <tr key={run.id} onClick={() => setSelected(run.id)} style={{ cursor: "pointer", background: current?.id === run.id ? "#fff4ec" : undefined }}>
-                <td>v{run.version}</td>
-                <td><Pill value={run.status} /></td>
-                <td>{run.base_model}<br /><span className="muted">{run.imgsz} / batch {run.batch} / {run.device}</span></td>
-                <td>{run.current_epoch}/{run.epochs}</td>
-                <td>{formatMap(run.best_map50)}</td>
-                <td>{run.class_names.join("、") || "—"}</td>
-                <td>{formatTime(run.created_at)}</td>
-                <td>
-                  <div className="row">
-                    {run.weights_ready && <a className="btn small" href={apiUrl(`/api/runs/${run.id}/download?fmt=pt`)}>PT</a>}
-                    {run.onnx_ready && <a className="btn small" href={apiUrl(`/api/runs/${run.id}/download?fmt=onnx`)}>ONNX</a>}
-                    {run.weights_ready && !run.onnx_ready && (
-                      <button className="small" onClick={(event) => { event.stopPropagation(); void exportOnnx(run); }}>汇出 ONNX</button>
-                    )}
-                    {(run.status === "queued" || run.status === "running") && (
-                      <button className="small danger" onClick={(event) => { event.stopPropagation(); void cancel(run); }}>停止</button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {runs.length === 0 && <p className="muted">还没有训练版本。</p>}
-        {current && (
+        }
+      >
+        {(page) => (
           <div className="stack">
-            <h3>v{current.version} 日志</h3>
-            {current.error && current.status !== "running" && <div className="banner error">{current.error}</div>}
-            <pre ref={logRef} className="log">{current.log || "还没有日志。"}</pre>
+            <table>
+              <thead>
+                <tr>
+                  <th>版本</th>
+                  <th>状态</th>
+                  <th>模型</th>
+                  <th>进度</th>
+                  <th>mAP50</th>
+                  <th>类别</th>
+                  <th>时间</th>
+                  <th>下载</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.map((run) => (
+                  <tr key={run.id} onClick={() => setSelected(run.id)} style={{ cursor: "pointer", background: current?.id === run.id ? "#fff4ec" : undefined }}>
+                    <td>v{run.version}</td>
+                    <td><Pill value={run.status} /></td>
+                    <td>{run.base_model}<br /><span className="muted">{run.imgsz} / batch {run.batch} / {run.device}</span></td>
+                    <td>{run.current_epoch}/{run.epochs}</td>
+                    <td>{formatMap(run.best_map50)}</td>
+                    <td>{run.class_names.join("、") || "—"}</td>
+                    <td>{formatTime(run.created_at)}</td>
+                    <td>
+                      <div className="row">
+                        {run.weights_ready && <a className="btn small" href={apiUrl(`/api/runs/${run.id}/download?fmt=pt`)}>PT</a>}
+                        {run.onnx_ready && <a className="btn small" href={apiUrl(`/api/runs/${run.id}/download?fmt=onnx`)}>ONNX</a>}
+                        {run.weights_ready && !run.onnx_ready && (
+                          <button className="small" onClick={(event) => { event.stopPropagation(); void exportOnnx(run); }}>汇出 ONNX</button>
+                        )}
+                        {(run.status === "queued" || run.status === "running") && (
+                          <button className="small danger" onClick={(event) => { event.stopPropagation(); void cancel(run); }}>停止</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {current && (
+              <div className="stack">
+                <h3>v{current.version} 日志</h3>
+                {current.error && current.status !== "running" && <div className="banner error">{current.error}</div>}
+                <pre ref={logRef} className="log">{current.log || "还没有日志。"}</pre>
+              </div>
+            )}
           </div>
         )}
-      </section>
+      </BrowserPanel>
     </main>
   );
 }

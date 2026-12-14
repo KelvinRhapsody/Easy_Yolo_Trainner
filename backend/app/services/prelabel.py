@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from app.database import SessionLocal
 from app.models import Annotation, ImageItem, PrelabelJob, TrainRun
-from app.services.paths import image_file
+from app.services.paths import stored_image_path
 from app.services.shapes import dump_points
 from app.utils import clamp_box, utcnow
 
@@ -44,10 +44,17 @@ def execute_prelabel(job_id: str, image_ids: list[str] | None, overwrite_manual:
             query = query.where(ImageItem.id.in_(image_ids))
         else:
             query = query.where(ImageItem.status != "confirmed")
-        if job.folder_id:
+        if job.folder_ids_json and job.folder_ids_json not in ("", "[]"):
+            try:
+                chosen = json.loads(job.folder_ids_json)
+            except json.JSONDecodeError:
+                chosen = []
+            if chosen:
+                query = query.where(ImageItem.folder_id.in_(chosen))
+        elif job.folder_id:
             query = query.where(ImageItem.folder_id == job.folder_id)
         images = db.scalars(query.order_by(ImageItem.created_at.asc(), ImageItem.frame_index.asc())).all()
-        targets = [image for image in images if image_file(image.dataset_id, image.id, image.file_ext).exists()]
+        targets = [image for image in images if stored_image_path(image).exists()]
         job.total = len(targets)
         job.status = "running"
         db.commit()
@@ -61,7 +68,7 @@ def execute_prelabel(job_id: str, image_ids: list[str] | None, overwrite_manual:
         predict_kwargs = {"conf": job.confidence, "verbose": False, "stream": True}
         if run.device and run.device != "auto":
             predict_kwargs["device"] = run.device
-        paths = [str(image_file(image.dataset_id, image.id, image.file_ext)) for image in targets]
+        paths = [str(stored_image_path(image)) for image in targets]
         results = model.predict(source=paths, **predict_kwargs)
         for image, result in zip(targets, results):
             _write_predictions(db, image, result, class_ids, overwrite_manual)
