@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dataset Merge Tool</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">Tools / DatasetMergeTool</p>
+      <h1>资料集合并</h1>
+    </div>
+    <p class="lede">扫描 ExternalData 和本机项目，勾选至少一个资料集，生成一个新的资料集。原有资料集保持不动。</p>
+  </header>
+
+  <main class="page">
+    <section class="card">
+      <h2>1. 路径</h2>
+      <label class="field">
+        <span>本机原项目目录</span>
+        <input id="projectRoot" />
+      </label>
+      <label class="field">
+        <span>ExternalData 目录</span>
+        <input id="externalDir" />
+      </label>
+      <div class="row">
+        <button id="scanBtn" type="button">扫描资料集</button>
+        <span id="scanHint" class="muted"></span>
+      </div>
+      <div id="pathWarnings" class="banner warn hidden"></div>
+    </section>
+
+    <section class="card">
+      <div class="subhead">
+        <h2>2. 选择资料集</h2>
+        <span class="muted">至少勾选一个。可同时选本机和外部数据。</span>
+      </div>
+      <div class="split">
+        <div>
+          <h3>本机项目</h3>
+          <div id="localList" class="list"></div>
+        </div>
+        <div>
+          <h3>ExternalData</h3>
+          <div id="externalList" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. 命名并合并</h2>
+      <label class="field">
+        <span>新资料集名称</span>
+        <input id="newName" maxlength="120" placeholder="例如：车辆识别-合并集" />
+      </label>
+      <label class="field">
+        <span>说明（可选）</span>
+        <textarea id="newDesc" rows="3" placeholder="不填则自动写上来源资料集"></textarea>
+      </label>
+      <div class="row">
+        <button id="previewBtn" type="button" class="ghost">预览合并结果</button>
+        <button id="mergeBtn" type="button">合并并保存为新资料集</button>
+      </div>
+      <div id="previewBox" class="preview hidden"></div>
+      <div id="resultBox" class="banner hidden"></div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

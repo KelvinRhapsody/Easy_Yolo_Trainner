@@ -132,6 +132,8 @@ backend/
 frontend/
   app/                 首页、资料、标注、训练
   components/          画布标注器、快捷键面板
+Tools/
+  DatasetMergeTool/    合并外部标注资料集，生成新的资料集
 start.bat              一键自检并启动
 ```
 

@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+settings.json
+backups/
+ExternalData/*
+!ExternalData/.gitkeep
+!ExternalData/HOW_TO_DROP.txt

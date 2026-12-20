@@ -1,0 +1,23 @@
+把别人的标注数据放到这个文件夹里，然后打开 DatasetMergeTool 扫描。
+
+推荐做法（能保留多边形、圆形等原始形状，回来后可以继续改）：
+
+1. 对方先关掉自己的标注平台后端。
+2. 复制对方项目里的整个目录：
+   backend/data/
+3. 放到本目录下，例如：
+   ExternalData/partner/backend/data/app.db
+   ExternalData/partner/backend/data/datasets/
+
+也可以直接把对方的 backend/data 内容放在 ExternalData 根目录：
+   ExternalData/app.db
+   ExternalData/datasets/
+
+如果对方只能提供 YOLO 导出目录，也可以放进来：
+   ExternalData/某资料集/data.yaml
+   ExternalData/某资料集/images/
+   ExternalData/某资料集/labels/
+
+YOLO 目录只能还原成矩形框。要继续用原来的多边形修改，请提供 app.db 和 datasets。
+
+不要改本机原项目里的文件。合并工具只会新建一个资料集。

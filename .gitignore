@@ -24,3 +24,10 @@ Thumbs.db
 # Downloaded weights and TypeScript incremental cache
 *.pt
 frontend/tsconfig.tsbuildinfo
+
+# Dataset merge tool runtime files
+Tools/DatasetMergeTool/settings.json
+Tools/DatasetMergeTool/backups/
+Tools/DatasetMergeTool/ExternalData/*
+!Tools/DatasetMergeTool/ExternalData/.gitkeep
+!Tools/DatasetMergeTool/ExternalData/HOW_TO_DROP.txt
